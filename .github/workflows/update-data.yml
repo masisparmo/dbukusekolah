@@ -29,22 +29,53 @@ jobs:
       - name: Fetch data buku dari API Kemdikbud
         run: |
           python - <<'EOF'
-          import requests, json
+          import requests, json, time
           from datetime import datetime, timezone
 
-          print('Fetching Kurikulum Merdeka...')
-          r1 = requests.get('https://api.buku.cloudapp.web.id/api/catalogue/getPenggerakTextBooks?limit=5000', timeout=30)
-          d1 = r1.json().get('results', [])
-          for b in d1: b['source'] = 'Merdeka'
-          print(f'Merdeka: {len(d1)} buku')
+          BASE_URL = 'https://buku.kemendikdasmen.go.id/service/api/catalogue'
+          PAGE_SIZE = 200  # API membatasi maksimal 200 buku per permintaan
 
-          print('Fetching Kurikulum 2013...')
-          r2 = requests.get('https://api.buku.cloudapp.web.id/api/catalogue/getTextBooks?limit=5000', timeout=30)
-          d2 = r2.json().get('results', [])
-          for b in d2: b['source'] = 'K-13'
-          print(f'K13: {len(d2)} buku')
+          def get_page(endpoint, offset, attempts=4):
+              for attempt in range(1, attempts + 1):
+                  try:
+                      r = requests.get(
+                          f'{BASE_URL}/{endpoint}',
+                          params={'limit': PAGE_SIZE, 'offset': offset},
+                          timeout=60,
+                      )
+                      r.raise_for_status()
+                      try:
+                          return r.json()
+                      except ValueError:
+                          raise RuntimeError(
+                              f'Respons bukan JSON (HTTP {r.status_code}, '
+                              f'{r.headers.get("content-type")}): {r.text[:200]!r}'
+                          )
+                  except (requests.RequestException, RuntimeError) as e:
+                      print(f'{endpoint} offset={offset} percobaan {attempt}/{attempts} gagal: {e}', flush=True)
+                      if attempt == attempts:
+                          raise
+                      time.sleep(10 * attempt)
 
-          all_books = d1 + d2
+          def get_all(endpoint, source):
+              books, offset = {}, 0
+              while True:
+                  data = get_page(endpoint, offset)
+                  page = data.get('results') or []
+                  for b in page:
+                      b['source'] = source
+                      books[b['id']] = b
+                  offset += len(page)
+                  total = int(data.get('totalSize') or 0)
+                  if not page or offset >= total:
+                      break
+              # Jangan timpa data.json dengan data kosong / tidak lengkap
+              if not books or len(books) < total:
+                  raise SystemExit(f'{source}: data tidak lengkap ({len(books)} dari {total} buku)')
+              print(f'{source}: {len(books)} buku', flush=True)
+              return list(books.values())
+
+          all_books = get_all('getPenggerakTextBooks', 'Merdeka') + get_all('getTextBooks', 'K-13')
           print(f'Total: {len(all_books)} buku')
 
           with open('data.json', 'w', encoding='utf-8') as f:
