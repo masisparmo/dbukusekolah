@@ -20,6 +20,9 @@ const downloadAllBtn = document.getElementById('downloadAllBtn');
 const API_PENGGERAK = 'https://api.buku.cloudapp.web.id/api/catalogue/getPenggerakTextBooks?limit=5000';
 const API_K13 = 'https://api.buku.cloudapp.web.id/api/catalogue/getTextBooks?limit=5000';
 
+// Server yang menolak unduhan lintas situs (tanpa header CORS)
+const NO_CORS_HOSTS = ['files.cloudapp.web.id'];
+
 // Initialize Application
 async function initApp() {
     try {
@@ -78,8 +81,9 @@ function filterAndRender() {
         if (query && !book.title.toLowerCase().includes(query)) return false;
         
         // Kurikulum Match
-        if (kurikulum === '2023' && book.curriculum !== '2023') return false;
-        if (kurikulum === '2013' && book.curriculum !== '2013') return false;
+        // Pakai source, karena kode curriculum buku Merdeka beragam (2021-2024)
+        if (kurikulum === '2023' && book.source !== 'Merdeka') return false;
+        if (kurikulum === '2013' && book.source !== 'K-13') return false;
         
         // Jenjang Match (SD, SMP, SMA)
         if (jenjang !== 'Semua' && book.level && !book.level.includes(jenjang)) return false;
@@ -88,7 +92,7 @@ function filterAndRender() {
         if (kelas !== 'Semua' && String(book.class) !== kelas) return false;
         
         // Tipe Match (Siswa/Guru)
-        if (type !== 'Semua' && book.book_type !== type) return false;
+        if (type !== 'Semua' && getBookType(book) !== type) return false;
         
         // Pastikan ada attachment PDF
         if (!book.attachment) return false;
@@ -103,6 +107,7 @@ function filterAndRender() {
 function renderResults() {
     // Clear grid
     resultsGrid.innerHTML = '';
+    showFailedBooks([]);
     
     if (filteredBooks.length === 0) {
         resultsGrid.classList.add('hidden');
@@ -131,16 +136,30 @@ function renderResults() {
         card.style.animationDelay = `${(i % 10) * 0.05}s`; // Stagger animation
         
         // Determine badges
-        let kurikulumBadge = book.curriculum === '2023' || book.source === 'Merdeka' 
+        let kurikulumBadge = book.source === 'Merdeka' 
             ? '<span class="badge kurikulum-2023">Merdeka</span>' 
             : '<span class="badge kurikulum-2013">K-13</span>';
             
-        let tipeBadge = book.book_type === 'buku_guru'
+        let tipeBadge = getBookType(book) === 'buku_guru'
             ? '<span class="badge tipe-guru">Buku Guru</span>'
             : '<span class="badge tipe-siswa">Buku Siswa</span>';
             
         let kelasText = book.class ? `Kelas ${book.class}` : 'Umum';
         let levelText = book.level ? book.level : '';
+        
+        // Buku interaktif / server tanpa CORS dibuka di tab baru, sisanya diunduh langsung
+        const actionBtn = canDownloadDirectly(book.attachment) ? `
+            <a href="${book.attachment}" class="download-btn" onclick="handleSingleDownload(event, '${book.attachment}', '${getFileName(book.attachment)}')">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="7 10 12 15 17 10"></polyline>
+                    <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                Download PDF
+            </a>
+        ` : `
+            <a href="${escapeHtml(book.attachment)}" class="download-btn" target="_blank" rel="noopener">Buka di Tab Baru</a>
+        `;
         
         card.innerHTML = `
             <div class="book-badges">
@@ -158,14 +177,7 @@ function renderResults() {
                     <span class="file-name" title="${escapeHtml(getFileName(book.attachment))}">${escapeHtml(getFileName(book.attachment))}</span>
                 </p>
             </div>
-            <a href="${book.attachment}" class="download-btn" onclick="handleSingleDownload(event, '${book.attachment}', '${getFileName(book.attachment)}')">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="7 10 12 15 17 10"></polyline>
-                    <line x1="12" y1="15" x2="12" y2="3"></line>
-                </svg>
-                Download PDF
-            </a>
+            ${actionBtn}
         `;
         
         resultsGrid.appendChild(card);
@@ -173,6 +185,36 @@ function renderResults() {
 }
 
 // Utilities
+// book_type dari API tidak konsisten ("Buku PDF", buku guru berlabel buku_siswa), jadi judul ikut dicek
+function getBookType(book) {
+    return book.book_type === 'buku_guru' || /panduan guru|buku guru/i.test(book.title)
+        ? 'buku_guru'
+        : 'buku_siswa';
+}
+
+function canDownloadDirectly(url) {
+    try {
+        const { hostname, pathname } = new URL(url);
+        return pathname.toLowerCase().endsWith('.pdf') && !NO_CORS_HOSTS.includes(hostname);
+    } catch (e) {
+        return false;
+    }
+}
+
+// Daftar buku yang tidak ikut terunduh oleh "Download Semua"
+function showFailedBooks(books) {
+    document.getElementById('failedBooks')?.remove();
+    if (books.length === 0) return;
+    const box = document.createElement('div');
+    box.id = 'failedBooks';
+    box.className = 'failed-books';
+    box.innerHTML = `
+        <h4>${books.length} buku tidak terunduh otomatis. Klik judulnya untuk membuka satu per satu:</h4>
+        <ul>${books.map(b => `<li><a href="${escapeHtml(b.attachment)}" target="_blank" rel="noopener">${escapeHtml(b.title)}</a></li>`).join('')}</ul>
+    `;
+    resultsHeader.after(box);
+}
+
 function escapeHtml(unsafe) {
     if (!unsafe) return '';
     return unsafe
@@ -234,12 +276,20 @@ async function downloadAllPdfs() {
     downloadAllBtn.disabled = true;
     downloadAllBtn.style.opacity = '0.7';
     
-    for (let i = 0; i < filteredBooks.length; i++) {
-        const book = filteredBooks[i];
-        if (!book.attachment) continue;
+    // Salin daftar agar tidak berubah jika filter diganti saat mengunduh
+    const books = [...filteredBooks];
+    const failed = [];
+    showFailedBooks([]);
+    
+    for (let i = 0; i < books.length; i++) {
+        const book = books[i];
+        if (!canDownloadDirectly(book.attachment)) {
+            failed.push(book);
+            continue;
+        }
         
         // Update button text to show progress
-        downloadAllBtn.innerHTML = `Mengunduh ${i+1}/${filteredBooks.length}...`;
+        downloadAllBtn.innerHTML = `Mengunduh ${i+1}/${books.length}...`;
         
         try {
             // Fetch as blob
@@ -267,6 +317,7 @@ async function downloadAllPdfs() {
             }
         } catch(e) {
             console.error("Gagal mendownload", book.attachment, e);
+            failed.push(book);
         }
         
         // Wait 1.5 seconds between each download to prevent browser blocking
@@ -277,7 +328,10 @@ async function downloadAllPdfs() {
     downloadAllBtn.innerHTML = originalText;
     downloadAllBtn.disabled = false;
     downloadAllBtn.style.opacity = '1';
-    alert("Proses unduhan selesai!");
+    showFailedBooks(failed);
+    alert(failed.length === 0
+        ? "Proses unduhan selesai!"
+        : `Proses unduhan selesai: ${books.length - failed.length} buku terunduh, ${failed.length} tidak.\nDaftar buku yang tidak terunduh ditampilkan di atas hasil pencarian.`);
 }
 
 // Single Download Logic (Force Download + Save Picker)

@@ -437,6 +437,35 @@ body {
     height: 1.1rem;
 }
 
+/* Daftar buku yang gagal diunduh */
+.failed-books {
+    background: var(--bg-card);
+    border: 1px solid var(--border-light);
+    border-radius: 1rem;
+    padding: 1.25rem 1.5rem;
+    margin-bottom: 1.5rem;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.failed-books h4 {
+    margin-bottom: 0.75rem;
+    font-weight: 500;
+}
+
+.failed-books ul {
+    padding-left: 1.25rem;
+}
+
+.failed-books li {
+    margin-bottom: 0.4rem;
+    color: var(--text-muted);
+}
+
+.failed-books a {
+    color: var(--primary);
+}
+
 /* Footer */
 footer {
     text-align: center;
